@@ -5,10 +5,32 @@
 ## First start with some standard catkin stuff.
 cmake_minimum_required(VERSION 3.0.2)
 project(rviz_plugin_waypoint_selector)
-find_package(catkin REQUIRED COMPONENTS rviz)
-catkin_package(
-  CATKIN_DEPENDS rviz
+
+find_package(catkin REQUIRED COMPONENTS 
+  rviz
+  geometry_msgs
+  message_generation
 )
+
+add_message_files(
+  DIRECTORY msg
+  FILES
+  PointArray.msg
+)
+
+## Generate added messages and services with any dependencies listed here
+generate_messages(
+  DEPENDENCIES
+  geometry_msgs
+)
+
+catkin_package(
+  CATKIN_DEPENDS
+  rviz
+  geometry_msgs
+  message_runtime
+)
+
 include_directories(${catkin_INCLUDE_DIRS})
 link_directories(${catkin_LIBRARY_DIRS})
 
@@ -33,6 +55,10 @@ endif()
 ## etc because they can conflict with boost signals, so define QT_NO_KEYWORDS here.
 add_definitions(-DQT_NO_KEYWORDS)
 
+
+
+
+
 ## Here we specify the list of source files.
 ## The generated MOC files are included automatically as headers.
 set(SRC_FILES
@@ -45,6 +71,8 @@ set(SRC_FILES
 ## is called) and specify the list of source files we collected above
 ## in ``${SRC_FILES}``.
 add_library(${PROJECT_NAME} ${SRC_FILES})
+## ensure new messages build before library
+add_dependencies(${PROJECT_NAME} ${catkin_EXPORTED_TARGETS})
 
 ## Link the myviz executable with whatever Qt libraries have been defined by
 ## the ``find_package(Qt4 ...)`` line above, or by the

@@ -41,6 +41,10 @@
 
 #include "waypoint_selector_tool.h"
 
+//rviz messages
+#include <geometry_msgs/Point.h>
+#include <rviz_plugin_waypoint_selector/PointArray.h>
+
 namespace rviz_plugin_waypoint_selector
 {
   
@@ -57,6 +61,7 @@ WaypointSelectorTool::WaypointSelectorTool()
   , current_waypoint_property_( NULL )
 {
   shortcut_key_ = 'w';
+  waypoint_publisher_ = nh_.advertise<rviz_plugin_waypoint_selector::PointArray>("/rviz_plugin_waypoint_selector/waypoints", 1, true);
 }
 
 // The destructor destroys the Ogre scene nodes for the waypoints so they
@@ -84,7 +89,8 @@ WaypointSelectorTool::~WaypointSelectorTool()
 // set it invisible.
 void WaypointSelectorTool::onInitialize()
 {
-  waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/waypoint.dae";
+  //waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag.dae";
+  waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag2.dae";
 
   if( rviz::loadMeshFromResource( waypoint_resource_ ).isNull() )
   {
@@ -143,6 +149,60 @@ void WaypointSelectorTool::deactivate()
     delete current_waypoint_property_;
     current_waypoint_property_ = NULL;
   }
+
+  publishWaypoints();
+  deleteWaypoints();
+}
+
+
+void WaypointSelectorTool::publishWaypoints()
+{
+  rviz::Property* container = getPropertyContainer();
+  int num_children = container->numChildren();
+  rviz_plugin_waypoint_selector::PointArray points_msg;
+  geometry_msgs::Point point;
+
+  for( int i = 0; i < num_children; i++ )
+  {
+    // transfer point to ros message type
+    rviz::VectorProperty* position_prop = dynamic_cast<rviz::VectorProperty*>(container->childAt( i ));
+    if (!position_prop)
+      continue;
+    Ogre::Vector3 vector = position_prop->getVector();
+    point.x = vector.x;
+    point.y = vector.y;
+    point.z = vector.z;
+
+    points_msg.points.push_back(point);
+  }
+
+  waypoint_publisher_.publish(points_msg);
+}
+
+
+void WaypointSelectorTool::deleteWaypoints()
+{
+  rviz::Property* container = getPropertyContainer();
+
+  // clear waypoints from tool properties
+  for( int i = 0; i < container->numChildren(); )
+  {
+    // transfer point to ros message type
+    rviz::VectorProperty* property = dynamic_cast<rviz::VectorProperty*>(container->childAt( i ));
+    if (!property)
+      i++;
+
+    // don't increment index if deleting a child
+    // since next child will move into current index
+    delete container->takeChild(property);
+  }
+
+  // remove waypoints from scene
+  for( unsigned i = 0; i < waypoint_nodes_.size(); i++ )
+  {
+    scene_manager_->destroySceneNode( waypoint_nodes_[ i ]);
+  }
+  waypoint_nodes_.clear();
 }
 
 // Handling mouse events

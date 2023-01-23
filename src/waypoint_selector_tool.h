@@ -29,6 +29,7 @@
 #ifndef WAYPOINT_SELECTOR_TOOL_H
 #define WAYPOINT_SELECTOR_TOOL_H
 
+#include <ros/ros.h>
 #include <rviz/tool.h>
 
 namespace Ogre
@@ -68,12 +69,17 @@ public:
   virtual void save( rviz::Config config ) const;
 
 private:
+
+  ros::NodeHandle nh_;
+  ros::Publisher waypoint_publisher_; 
   void makeWaypoint( const Ogre::Vector3& position );
 
   std::vector<Ogre::SceneNode*> waypoint_nodes_;
   Ogre::SceneNode* moving_waypoint_node_;
   std::string waypoint_resource_;
   rviz::VectorProperty* current_waypoint_property_;
+  void publishWaypoints();
+  void deleteWaypoints();
 };
 
 } // end namespace rviz_plugin_waypoint_selector
