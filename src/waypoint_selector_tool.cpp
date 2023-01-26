@@ -90,7 +90,7 @@ WaypointSelectorTool::~WaypointSelectorTool()
 void WaypointSelectorTool::onInitialize()
 {
   //waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag.dae";
-  waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag2.dae";
+  waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag3.dae";
 
   if( rviz::loadMeshFromResource( waypoint_resource_ ).isNull() )
   {
