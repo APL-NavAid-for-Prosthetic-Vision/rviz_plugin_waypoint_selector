@@ -41,10 +41,6 @@
 
 #include "waypoint_selector_tool.h"
 
-//rviz messages
-#include <geometry_msgs/Point.h>
-#include <rviz_plugin_waypoint_selector/PointArray.h>
-
 namespace rviz_plugin_waypoint_selector
 {
   
@@ -58,10 +54,13 @@ namespace rviz_plugin_waypoint_selector
 // superclass to declare which key will activate the tool.
 WaypointSelectorTool::WaypointSelectorTool()
   : moving_waypoint_node_( NULL )
-  , current_waypoint_property_( NULL )
+  , moving_waypoint_property_( NULL )
 {
   shortcut_key_ = 'w';
-  waypoint_publisher_ = nh_.advertise<rviz_plugin_waypoint_selector::PointArray>("/rviz_plugin_waypoint_selector/waypoints", 1, true);
+  is2D_ = true;
+  waypoints_pub_ = nh_.advertise<rviz_plugin_waypoint_selector::Waypoints>("/rviz_plugin_waypoint_selector/rviz_waypoints", 1, true);
+  set_waypoints_sub_ = nh_.subscribe("/rviz_plugin_waypoint_selector/set_waypoints", 1, &WaypointSelectorTool::setWaypointsCallback, this);
+  clear_waypoints_sub_ = nh_.subscribe("/rviz_plugin_waypoint_selector/clear_waypoints", 1, &WaypointSelectorTool::clearWaypointsCallback, this);
 }
 
 // The destructor destroys the Ogre scene nodes for the waypoints so they
@@ -70,10 +69,12 @@ WaypointSelectorTool::WaypointSelectorTool()
 // button.
 WaypointSelectorTool::~WaypointSelectorTool()
 {
+  waypoint_mutex_.lock();
   for( unsigned i = 0; i < waypoint_nodes_.size(); i++ )
   {
     scene_manager_->destroySceneNode( waypoint_nodes_[ i ]);
   }
+  waypoint_mutex_.unlock();
 }
 
 // onInitialize() is called by the superclass after scene_manager_ and
@@ -89,6 +90,7 @@ WaypointSelectorTool::~WaypointSelectorTool()
 // set it invisible.
 void WaypointSelectorTool::onInitialize()
 {
+  waypoint_mutex_.lock();
   //waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag.dae";
   waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag3.dae";
 
@@ -102,7 +104,79 @@ void WaypointSelectorTool::onInitialize()
   Ogre::Entity* entity = scene_manager_->createEntity( waypoint_resource_ );
   moving_waypoint_node_->attachObject( entity );
   moving_waypoint_node_->setVisible( false );
+  waypoint_mutex_.unlock();
 }
+
+
+// ROS Methods
+// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+void WaypointSelectorTool::setWaypointsCallback(const rviz_plugin_waypoint_selector::Waypoints &msg)
+{
+  waypoint_mutex_.lock();
+  rviz::Property* container = getPropertyContainer();
+
+  // if moving waypoint is active, remove its property from the list
+  // before deleting the current waypoints so that we don't seg fault
+  if (moving_waypoint_property_)
+  {
+    container->takeChild(moving_waypoint_property_);
+  }
+
+  // remove all current waypoints
+  deleteWaypoints();
+
+  // add new waypoints
+  for (auto iter = msg.waypoints.begin(); iter != msg.waypoints.end(); iter++)
+  {
+    Ogre::Vector3 pos;
+    pos.x = iter->position.x;
+    pos.y = iter->position.y;
+    pos.z = is2D_ ? 0.0 : iter->position.z;
+
+    // drop waypoint at position
+    makeWaypointSceneNode( pos );
+
+    // add waypoint to container list
+    rviz::VectorProperty *property = new rviz::VectorProperty( QString::fromStdString(iter->id) );
+    property->setVector( pos );
+    property->setReadOnly( true );
+    container->addChild( property );
+  }
+
+  // restore the moving waypoint to the end of the list
+  if (moving_waypoint_property_)
+  {
+    container->addChild(moving_waypoint_property_);
+  }
+
+  waypoint_mutex_.unlock();
+}
+
+
+void WaypointSelectorTool::clearWaypointsCallback(const std_msgs::Empty &msg)
+{
+  waypoint_mutex_.lock();
+  rviz::Property* container = getPropertyContainer();
+
+  // if moving waypoint is active, remove its property from the list
+  // before deleting the current waypoints so that we don't seg fault
+  if (moving_waypoint_property_)
+  {
+    container->takeChild(moving_waypoint_property_);
+  }
+
+  // delete all waypoints
+  deleteWaypoints();
+
+  // restore the moving waypoint property to the end of the list
+  if (moving_waypoint_property_)
+  {
+    container->addChild(moving_waypoint_property_);
+  }
+
+  waypoint_mutex_.unlock();
+}
+
 
 // Activation and deactivation
 // ^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -117,20 +191,22 @@ void WaypointSelectorTool::onInitialize()
 // get the parent container with getPropertyContainer() and add it to
 // that.
 //
-// We wouldn't have to set current_waypoint_property_ to be read-only, but
+// We wouldn't have to set moving_waypoint_property_ to be read-only, but
 // if it were writable the waypoint should really change position when the
 // user edits the property.  This is a fine idea, and is possible, but
 // is left as an exercise for the reader.
 void WaypointSelectorTool::activate()
 {
+  waypoint_mutex_.lock();
   if( moving_waypoint_node_ )
   {
     moving_waypoint_node_->setVisible( true );
 
-    current_waypoint_property_ = new rviz::VectorProperty( "Waypoint " + QString::number( waypoint_nodes_.size() ));
-    current_waypoint_property_->setReadOnly( true );
-    getPropertyContainer()->addChild( current_waypoint_property_ );
+    moving_waypoint_property_ = new rviz::VectorProperty( "waypoint_" + QString::number(waypoint_nodes_.size()+1));
+    moving_waypoint_property_->setReadOnly( true );
+    getPropertyContainer()->addChild( moving_waypoint_property_ );
   }
+  waypoint_mutex_.unlock();
 }
 
 // deactivate() is called when the tool is being turned off because
@@ -141,69 +217,20 @@ void WaypointSelectorTool::activate()
 // property, so that doesn't need to be done in a separate step.  If
 // we didn't delete it here, it would stay in the list of waypoints when
 // we switch to another tool.
+//
+// We also publish the list of new waypoints and delete them from the waypoint list
 void WaypointSelectorTool::deactivate()
 {
+  waypoint_mutex_.lock();
   if( moving_waypoint_node_ )
   {
     moving_waypoint_node_->setVisible( false );
-    delete current_waypoint_property_;
-    current_waypoint_property_ = NULL;
+    delete moving_waypoint_property_;
+    moving_waypoint_property_ = NULL;
   }
-
-  publishWaypoints();
-  deleteWaypoints();
+  waypoint_mutex_.unlock();
 }
 
-
-void WaypointSelectorTool::publishWaypoints()
-{
-  rviz::Property* container = getPropertyContainer();
-  int num_children = container->numChildren();
-  rviz_plugin_waypoint_selector::PointArray points_msg;
-  geometry_msgs::Point point;
-
-  for( int i = 0; i < num_children; i++ )
-  {
-    // transfer point to ros message type
-    rviz::VectorProperty* position_prop = dynamic_cast<rviz::VectorProperty*>(container->childAt( i ));
-    if (!position_prop)
-      continue;
-    Ogre::Vector3 vector = position_prop->getVector();
-    point.x = vector.x;
-    point.y = vector.y;
-    point.z = vector.z;
-
-    points_msg.points.push_back(point);
-  }
-
-  waypoint_publisher_.publish(points_msg);
-}
-
-
-void WaypointSelectorTool::deleteWaypoints()
-{
-  rviz::Property* container = getPropertyContainer();
-
-  // clear waypoints from tool properties
-  for( int i = 0; i < container->numChildren(); )
-  {
-    // transfer point to ros message type
-    rviz::VectorProperty* property = dynamic_cast<rviz::VectorProperty*>(container->childAt( i ));
-    if (!property)
-      i++;
-
-    // don't increment index if deleting a child
-    // since next child will move into current index
-    delete container->takeChild(property);
-  }
-
-  // remove waypoints from scene
-  for( unsigned i = 0; i < waypoint_nodes_.size(); i++ )
-  {
-    scene_manager_->destroySceneNode( waypoint_nodes_[ i ]);
-  }
-  waypoint_nodes_.clear();
-}
 
 // Handling mouse events
 // ^^^^^^^^^^^^^^^^^^^^^
@@ -217,15 +244,16 @@ void WaypointSelectorTool::deleteWaypoints()
 //
 // If this mouse event was a left button press, we want to save the
 // current waypoint location.  Therefore we make a new waypoint at the same
-// place and drop the pointer to the VectorProperty.  Dropping the
-// pointer means when the tool is deactivated the VectorProperty won't
-// be deleted, which is what we want.
+// place.
 int WaypointSelectorTool::processMouseEvent( rviz::ViewportMouseEvent& event )
 {
   if( !moving_waypoint_node_ )
   {
     return Render;
   }
+
+  waypoint_mutex_.lock();
+  
   Ogre::Vector3 intersection;
   Ogre::Plane ground_plane( Ogre::Vector3::UNIT_Z, 0.0f );
   if( rviz::getPointOnPlaneFromWindowXY( event.viewport,
@@ -234,32 +262,95 @@ int WaypointSelectorTool::processMouseEvent( rviz::ViewportMouseEvent& event )
   {
     moving_waypoint_node_->setVisible( true );
     moving_waypoint_node_->setPosition( intersection );
-    current_waypoint_property_->setVector( intersection );
+    moving_waypoint_property_->setVector( intersection );
 
     if( event.leftDown() )
     {
-      // drop waypoing at position
-      makeWaypoint( intersection );
+      // drop a new waypoint at the moving waypoint position
+      makeWaypointSceneNode( intersection );
 
-      // reinitialize a new ID for next waypoint
-      current_waypoint_property_ = new rviz::VectorProperty( "Waypoint " + QString::number( waypoint_nodes_.size() ));
-      getPropertyContainer()->addChild( current_waypoint_property_ );
-      return Render;
+      // build a new property for the moving waypoint
+      moving_waypoint_property_ = new rviz::VectorProperty( "waypoint_" + QString::number( waypoint_nodes_.size()+1 ));
+      moving_waypoint_property_->setReadOnly( true );
+      getPropertyContainer()->addChild( moving_waypoint_property_ );
 
-      //current_waypoint_property_ = NULL; // Drop the reference so that deactivate() won't remove it.
-      //return Render | Finished;
+      // publish new waypoint list
+      publishWaypoints();
     }
   }
   else
   {
     moving_waypoint_node_->setVisible( false ); // If the mouse is not pointing at the ground plane, don't show the waypoint.
   }
+
+  waypoint_mutex_.unlock();
   return Render;
 }
 
-// This is a helper function to create a new waypoint in the Ogre scene and save its scene node in a list.
-void WaypointSelectorTool::makeWaypoint( const Ogre::Vector3& position )
+
+// Helper Methods
+// ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+void WaypointSelectorTool::publishWaypoints()
 {
+  rviz::Property* container = getPropertyContainer();
+  rviz_plugin_waypoint_selector::Waypoints waypoints_msg;
+  rviz_plugin_waypoint_selector::Waypoint waypoint;
+  geometry_msgs::Point point;
+
+  for( int i = 0; i < container->numChildren(); i++ )
+  {
+    // do not publish the moving waypoint
+    rviz::VectorProperty* position_prop = dynamic_cast<rviz::VectorProperty*>(container->childAt( i ));
+    if (!position_prop || position_prop == moving_waypoint_property_)
+      continue;
+    
+    // transfer waypoint to ros message
+    Ogre::Vector3 vector = position_prop->getVector();
+    point.x = vector.x;
+    point.y = vector.y;
+    point.z = vector.z;
+
+    waypoint.position = point;
+    waypoint.id = position_prop->getName().toStdString();
+
+    waypoints_msg.waypoints.push_back(waypoint);
+  }
+
+  waypoints_pub_.publish(waypoints_msg);
+}
+
+
+void WaypointSelectorTool::deleteWaypoints()
+{
+  rviz::Property* container = getPropertyContainer();
+
+  // clear waypoint properties
+  for( int i = 0; i < container->numChildren(); )
+  {
+    // transfer point to ros message type
+    rviz::VectorProperty* property = dynamic_cast<rviz::VectorProperty*>(container->childAt( i ));
+    if (!property)
+      i++;
+
+    // don't increment index if deleting a child
+    // since next child will become the current index
+    delete container->takeChild(property);
+  }
+
+  // clear waypoint scene nodes
+  for( unsigned i = 0; i < waypoint_nodes_.size(); i++ )
+  {
+    scene_manager_->destroySceneNode( waypoint_nodes_[ i ]);
+  }
+  waypoint_nodes_.clear();
+}
+
+
+// Create a new waypoint in the Ogre scene and save its scene node in a list.
+void WaypointSelectorTool::makeWaypointSceneNode( const Ogre::Vector3& position )
+{
+  // create waypoint scene node
   Ogre::SceneNode* node = scene_manager_->getRootSceneNode()->createChildSceneNode();
   Ogre::Entity* entity = scene_manager_->createEntity( waypoint_resource_ );
   node->attachObject( entity );
@@ -267,6 +358,7 @@ void WaypointSelectorTool::makeWaypoint( const Ogre::Vector3& position )
   node->setPosition( position );
   waypoint_nodes_.push_back( node );
 }
+
 
 // Loading and saving the waypoints
 // ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -341,7 +433,7 @@ void WaypointSelectorTool::load( const rviz::Config& config )
     // position.
     prop->setReadOnly( true );
     getPropertyContainer()->addChild( prop );
-    makeWaypoint( prop->getVector() );
+    makeWaypointSceneNode( prop->getVector() );
   }
 }
 

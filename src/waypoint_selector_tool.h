@@ -29,8 +29,14 @@
 #ifndef WAYPOINT_SELECTOR_TOOL_H
 #define WAYPOINT_SELECTOR_TOOL_H
 
+#include <mutex>
+
 #include <ros/ros.h>
 #include <rviz/tool.h>
+
+#include <std_msgs/Empty.h>
+#include <rviz_plugin_waypoint_selector/Waypoint.h>
+#include <rviz_plugin_waypoint_selector/Waypoints.h>
 
 namespace Ogre
 {
@@ -71,13 +77,24 @@ public:
 private:
 
   ros::NodeHandle nh_;
-  ros::Publisher waypoint_publisher_; 
-  void makeWaypoint( const Ogre::Vector3& position );
 
-  std::vector<Ogre::SceneNode*> waypoint_nodes_;
-  Ogre::SceneNode* moving_waypoint_node_;
+  ros::Publisher waypoints_pub_;
+  ros::Subscriber set_waypoints_sub_;
+  ros::Subscriber clear_waypoints_sub_;
+
+  bool is2D_;
+  std::mutex waypoint_mutex_;
   std::string waypoint_resource_;
-  rviz::VectorProperty* current_waypoint_property_;
+  Ogre::SceneNode* moving_waypoint_node_;
+  rviz::VectorProperty* moving_waypoint_property_;
+  
+  std::vector<Ogre::SceneNode*> waypoint_nodes_;
+
+
+  void setWaypointsCallback(const rviz_plugin_waypoint_selector::Waypoints &msg);
+  void clearWaypointsCallback(const std_msgs::Empty &msg);
+
+  void makeWaypointSceneNode( const Ogre::Vector3& position );
   void publishWaypoints();
   void deleteWaypoints();
 };
