@@ -91,8 +91,7 @@ WaypointSelectorTool::~WaypointSelectorTool()
 void WaypointSelectorTool::onInitialize()
 {
   waypoint_mutex_.lock();
-  //waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag.dae";
-  waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag3.dae";
+  waypoint_resource_ = "package://rviz_plugin_waypoint_selector/media/flag4.dae";
 
   if( rviz::loadMeshFromResource( waypoint_resource_ ).isNull() )
   {
