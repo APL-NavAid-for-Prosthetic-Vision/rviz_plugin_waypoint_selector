@@ -136,7 +136,7 @@ void WaypointSelectorTool::setWaypointsCallback(const rviz_plugin_waypoint_selec
     makeWaypointSceneNode( pos );
 
     // add waypoint to container list
-    rviz::VectorProperty *property = new rviz::VectorProperty( QString::fromStdString(iter->id) );
+    rviz::VectorProperty *property = new rviz::VectorProperty( QString::fromStdString(iter->name) );
     property->setVector( pos );
     property->setReadOnly( true );
     container->addChild( property );
@@ -311,10 +311,11 @@ void WaypointSelectorTool::publishWaypoints()
     point.z = vector.z;
 
     waypoint.position = point;
-    waypoint.id = position_prop->getName().toStdString();
+    waypoint.name = position_prop->getName().toStdString();
 
     waypoints_msg.waypoints.push_back(waypoint);
   }
+  waypoints_msg.current_waypoint_index = -1;
 
   waypoints_pub_.publish(waypoints_msg);
 }

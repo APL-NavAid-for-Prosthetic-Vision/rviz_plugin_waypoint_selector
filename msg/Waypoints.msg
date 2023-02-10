@@ -1,1 +1,2 @@
 Waypoint[] waypoints
+int32 current_waypoint_index
